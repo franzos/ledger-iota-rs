@@ -5,6 +5,11 @@ use byteorder::{LittleEndian, WriteBytesExt};
 
 const HARDENED: u32 = 0x8000_0000;
 
+/// Coin type for identity / verification-method keys, disjoint from the funding
+/// paths (4218' mainnet, 1' testnet) so an identity key can never sign a tx.
+/// Provisional — finalize with IOTA maintainers before upstreaming.
+const IDENTITY_COIN_TYPE: u32 = 4220;
+
 /// BIP32 derivation path for IOTA addresses.
 ///
 /// All components must be hardened. Supports `44'/4218'/...` (mainnet)
@@ -44,6 +49,27 @@ impl Bip32Path {
         ])
     }
 
+    /// Identity / verification-method key: `44'/4220'/account'/change'/index'`.
+    ///
+    /// A disjoint subtree from the funding paths — used only for off-chain
+    /// signing (W3C VCs) via [`sign_eddsa_raw`](crate::api::LedgerIota::sign_eddsa_raw).
+    #[must_use]
+    pub fn identity(account: u32, change: u32, index: u32) -> Self {
+        Self(vec![
+            44 | HARDENED,
+            IDENTITY_COIN_TYPE | HARDENED,
+            account | HARDENED,
+            change | HARDENED,
+            index | HARDENED,
+        ])
+    }
+
+    /// True if this is an identity / verification-method path (coin type 4220').
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        self.0.len() >= 2 && self.0[1] == (IDENTITY_COIN_TYPE | HARDENED)
+    }
+
     /// Wire format: `[n: u8][path[0]: u32 LE]...[path[n-1]: u32 LE]`
     pub fn serialize(&self) -> Vec<u8> {
         let mut buf = Vec::with_capacity(1 + self.0.len() * 4);
@@ -72,9 +98,12 @@ impl Bip32Path {
         }
 
         let coin = self.0[1];
-        if coin != (4218 | HARDENED) && coin != (1 | HARDENED) {
+        if coin != (4218 | HARDENED)
+            && coin != (1 | HARDENED)
+            && coin != (IDENTITY_COIN_TYPE | HARDENED)
+        {
             return Err(LedgerError::InvalidPath(
-                "coin type must be 4218' (mainnet) or 1' (testnet)".into(),
+                "coin type must be 4218' (mainnet), 1' (testnet) or 4220' (identity)".into(),
             ));
         }
 
@@ -238,5 +267,20 @@ mod tests {
     fn too_short_rejected() {
         let result = Bip32Path::new(vec![44 | 0x80000000]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn identity_path() {
+        let path = Bip32Path::identity(0, 0, 0);
+        assert_eq!(path.to_string(), "m/44'/4220'/0'/0'/0'");
+        assert!(path.is_identity());
+        // and it validates (coin type 4220' is accepted)
+        assert!(Bip32Path::new(path.components().to_vec()).is_ok());
+    }
+
+    #[test]
+    fn funding_paths_are_not_identity() {
+        assert!(!Bip32Path::iota(0, 0, 0).is_identity());
+        assert!(!Bip32Path::testnet(0, 0, 0).is_identity());
     }
 }

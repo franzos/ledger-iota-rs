@@ -43,6 +43,9 @@ pub enum LedgerError {
     #[error("blind signing is disabled — enable it in the IOTA app settings")]
     BlindSigningDisabled,
 
+    #[error("not supported by the installed app version: {0}")]
+    UnsupportedByApp(String),
+
     #[error("user rejected the request on device")]
     UserRejected,
 

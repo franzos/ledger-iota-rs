@@ -176,5 +176,6 @@ pub enum Instruction {
     VerifyAddress = 0x01,
     GetPubkey = 0x02,
     SignTx = 0x03,
+    SignEddsaRaw = 0x04,
     Quit = 0xFF,
 }

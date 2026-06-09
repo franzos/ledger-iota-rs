@@ -377,6 +377,160 @@ fn sign_message() {
         .expect("message signature verification failed");
 }
 
+/// Ensure the "Raw EdDSA Signing" setting (2nd toggle) is enabled.
+fn ensure_raw_signing(api_port: u16) {
+    use std::sync::Once;
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        // Home → Right (App settings) → Both (enter) → Right (to "Raw EdDSA Signing")
+        press_buttons(api_port, "RBR");
+        let text = screen_text(api_port);
+        if text.contains("Enabled") {
+            // already on — Right (Back) → Both (exit) → Left (home)
+            press_buttons(api_port, "RBL");
+        } else {
+            // toggle on → Right (Back) → Both (exit) → Left (home)
+            press_buttons(api_port, "BRBL");
+        }
+    });
+}
+
+/// Adaptively walk the raw-sign approval screens, logging each one, and confirm.
+/// Robust to the exact page count: advances with Right, confirms with Both when
+/// it reaches the final "Sign" page.
+fn approve_eddsa_raw(api_port: u16) {
+    // Wait for the review flow to actually appear. For large payloads the device
+    // buffers every chunk before prompting, which can take a while — until then
+    // the home screen is showing and we must NOT press (it would walk the menu).
+    for _ in 0..60 {
+        let t = screen_text(api_port);
+        let starting = t.to_lowercase().contains("blind")
+            || t.contains("Review credential")
+            || t.contains("Raw signature");
+        if starting {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    // Fast press (the shared press_button sleeps 500ms; large payloads have many
+    // pages and must be cleared within the 30s transport timeout).
+    let fast = |btn: &str| {
+        speculos_http(
+            api_port,
+            "POST",
+            &format!("/button/{btn}"),
+            Some(r#"{"action":"press-and-release"}"#),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    };
+    for _ in 0..200 {
+        let t = screen_text(api_port);
+        if t.contains("Sign credential") || t.contains("Approve") || t.contains("Hold to") {
+            fast("both");
+            return;
+        }
+        if t.contains("Continue") || t.to_lowercase().contains("blind") {
+            fast("both");
+        } else {
+            fast("right");
+        }
+    }
+}
+
+/// Raw EdDSA sign of a >=64-byte payload, verified with STANDARD pure Ed25519
+/// (no Blake2b) — exactly what a W3C VC verifier does.
+#[test]
+#[ignore = "requires Speculos"]
+fn sign_eddsa_raw_verify() {
+    use ed25519_dalek::{Signature as DalekSig, VerifyingKey};
+
+    let api_port = speculos_api_port();
+    ensure_raw_signing(api_port);
+
+    let ledger = connect();
+    let path = Bip32Path::identity(0, 0, 0);
+    let (pubkey, _) = ledger.get_pubkey(&path).unwrap();
+
+    // A JWS-like printable signing input (>= 64 bytes).
+    let message = b"eyJhbGciOiJFZERTQSJ9.eyJpc3MiOiJkaWQ6aW90YToxMjMiLCJzdWIiOiJhbGljZSJ9";
+    assert!(message.len() >= 64);
+
+    let handle = std::thread::spawn(move || approve_eddsa_raw(api_port));
+    let sig = ledger.sign_eddsa_raw(message, &path).unwrap();
+    handle.join().unwrap();
+
+    let sig_bytes: &[u8] = sig.as_ref();
+    assert_eq!(sig_bytes.len(), 64);
+
+    let pk_bytes: &[u8] = pubkey.as_ref();
+    let vk = VerifyingKey::from_bytes(pk_bytes.try_into().unwrap()).unwrap();
+    let dalek_sig = DalekSig::from_bytes(sig_bytes.try_into().unwrap());
+
+    // Pure Ed25519 over the EXACT bytes — no Blake2b pre-hash.
+    vk.verify_strict(message, &dalek_sig)
+        .expect("raw EdDSA signature must verify as standard Ed25519 over the message");
+}
+
+/// RAM gate: sign a large payload (exercises the on-device message buffer).
+#[test]
+#[ignore = "requires Speculos"]
+fn sign_eddsa_raw_large() {
+    use ed25519_dalek::{Signature as DalekSig, VerifyingKey};
+
+    let api_port = speculos_api_port();
+    ensure_raw_signing(api_port);
+
+    let ledger = connect();
+    let path = Bip32Path::identity(0, 0, 0);
+    let (pubkey, _) = ledger.get_pubkey(&path).unwrap();
+
+    // 2000 printable bytes — well past the 180-byte block boundary, large enough
+    // to stress the device's contiguous message buffer during the 2-pass sign.
+    let message: Vec<u8> = (0..2000).map(|i| b'a' + (i % 26) as u8).collect();
+
+    let handle = std::thread::spawn(move || approve_eddsa_raw(api_port));
+    let sig = ledger.sign_eddsa_raw(&message, &path).unwrap();
+    handle.join().unwrap();
+
+    let pk_bytes: &[u8] = pubkey.as_ref();
+    let vk = VerifyingKey::from_bytes(pk_bytes.try_into().unwrap()).unwrap();
+    let dalek_sig = DalekSig::from_bytes(<&[u8]>::try_into(sig.as_ref()).unwrap());
+    vk.verify_strict(&message, &dalek_sig)
+        .expect("large raw EdDSA signature must verify");
+}
+
+/// Against an app that predates the feature, `sign_eddsa_raw` degrades to a
+/// clear `UnsupportedByApp` error (no hang, no misleading status). Passes either
+/// way: on a new app it just checks the capability probe reports support.
+#[test]
+#[ignore = "requires Speculos"]
+fn sign_eddsa_raw_unsupported_on_old_app() {
+    let ledger = connect();
+    if ledger.supports_eddsa_raw().unwrap() {
+        return; // new app — feature present, nothing to assert here
+    }
+    let err = ledger
+        .sign_eddsa_raw(&[0xABu8; 64], &Bip32Path::identity(0, 0, 0))
+        .unwrap_err();
+    assert!(
+        matches!(err, LedgerError::UnsupportedByApp(_)),
+        "old app should yield UnsupportedByApp, got: {err:?}"
+    );
+}
+
+/// A 32-byte payload (the size of an IOTA signing digest) must be rejected by
+/// the device — this is the anti-forgery guard.
+#[test]
+#[ignore = "requires Speculos"]
+fn sign_eddsa_raw_rejects_short() {
+    let ledger = connect();
+    let path = Bip32Path::identity(0, 0, 0);
+    let message = [0xABu8; 32];
+    let err = ledger.sign_eddsa_raw(&message, &path).unwrap_err();
+    eprintln!("short-payload rejection: {err:?}");
+    // Device rejects before any UI; any error (not a signature) is success here.
+}
+
 /// Sign a transaction large enough to require multi-block chunking (>180 bytes).
 #[test]
 #[ignore = "requires Speculos"]

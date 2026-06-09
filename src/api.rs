@@ -19,6 +19,9 @@ type Signature = iota_sdk_types::Ed25519Signature;
 
 const MIN_VERSION: (u8, u8, u8) = (0, 9, 0);
 
+/// First app version that supports the `SignEddsaRaw` instruction.
+const RAW_SIGN_MIN_VERSION: (u8, u8, u8) = (1, 1, 0);
+
 /// Current state of the Ledger device from the wallet's perspective.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceStatus {
@@ -78,12 +81,15 @@ impl LedgerIota {
     }
 
     /// Derive the public key and address for the given BIP32 path.
+    // `.into()` converts to the iota-sdk-types under that feature; a no-op otherwise.
+    #[allow(clippy::useless_conversion)]
     pub fn get_pubkey(&self, path: &Bip32Path) -> Result<(PublicKey, Address), LedgerError> {
         let (pk, addr) = commands::get_pubkey::exec(self.transport.as_ref(), path)?;
         Ok((pk.into(), addr.into()))
     }
 
     /// Shows the address on device and waits for user confirmation.
+    #[allow(clippy::useless_conversion)]
     pub fn verify_address(&self, path: &Bip32Path) -> Result<(PublicKey, Address), LedgerError> {
         let (pk, addr) = commands::verify_address::exec(self.transport.as_ref(), path)?;
         Ok((pk.into(), addr.into()))
@@ -103,6 +109,7 @@ impl LedgerIota {
     }
 
     /// Pass `objects` to enable clear signing for non-standard tokens.
+    #[allow(clippy::useless_conversion)]
     pub fn sign_tx(
         &self,
         tx: &[u8],
@@ -117,6 +124,42 @@ impl LedgerIota {
             encoded_objects.as_deref(),
         )?;
         Ok(sig.into())
+    }
+
+    /// Sign `message` directly with pure Ed25519 (RFC 8032) — no Blake2b, no
+    /// intent prefix. The result verifies with any standard Ed25519 verifier,
+    /// which is what W3C Verifiable Credential proofs (VC-JWS, Data Integrity)
+    /// require.
+    ///
+    /// Constraints:
+    /// - `path` must be an identity path ([`Bip32Path::identity`]), disjoint from
+    ///   funding paths so this key can never sign a transaction;
+    /// - the "Raw EdDSA Signing" setting must be enabled on the device;
+    /// - the device must run app version >= 1.1.0;
+    /// - `message` length must be 64..=`MESSAGE_MAX_LENGTH` (2 KB Nano X, 4 KB others).
+    #[allow(clippy::useless_conversion)]
+    pub fn sign_eddsa_raw(
+        &self,
+        message: &[u8],
+        path: &Bip32Path,
+    ) -> Result<Signature, LedgerError> {
+        let version = self.get_version()?;
+        if (version.major, version.minor, version.patch) < RAW_SIGN_MIN_VERSION {
+            return Err(LedgerError::UnsupportedByApp(format!(
+                "raw EdDSA signing requires app >= {}.{}.{} — device has {version}",
+                RAW_SIGN_MIN_VERSION.0, RAW_SIGN_MIN_VERSION.1, RAW_SIGN_MIN_VERSION.2,
+            )));
+        }
+        let sig = commands::sign_eddsa_raw::exec(self.transport.as_ref(), message, path)?;
+        Ok(sig.into())
+    }
+
+    /// Whether the connected app supports [`sign_eddsa_raw`](Self::sign_eddsa_raw)
+    /// (app >= 1.1.0). Lets a caller branch before attempting to sign instead of
+    /// catching [`LedgerError::UnsupportedByApp`].
+    pub fn supports_eddsa_raw(&self) -> Result<bool, LedgerError> {
+        let v = self.get_version()?;
+        Ok((v.major, v.minor, v.patch) >= RAW_SIGN_MIN_VERSION)
     }
 
     /// Tell the IOTA app to quit (the device goes back to the dashboard).
