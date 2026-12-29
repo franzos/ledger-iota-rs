@@ -77,6 +77,25 @@ impl LedgerError {
     }
 }
 
+/// Transport-level errors (USB, TCP, IO).
+#[derive(Debug, Error)]
+pub enum TransportError {
+    #[error("no Ledger device found — is it plugged in?")]
+    DeviceNotFound,
+
+    #[error("communication error: {0}")]
+    Comm(String),
+
+    #[error("connection failed: {0}")]
+    ConnectionFailed(String),
+
+    #[error("device timed out after {0}ms")]
+    Timeout(u32),
+
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,23 +175,4 @@ mod tests {
             LedgerError::DeviceStatus(0xFFFF, "unknown")
         ));
     }
-}
-
-/// Transport-level errors (USB, TCP, IO).
-#[derive(Debug, Error)]
-pub enum TransportError {
-    #[error("no Ledger device found — is it plugged in?")]
-    DeviceNotFound,
-
-    #[error("communication error: {0}")]
-    Comm(String),
-
-    #[error("connection failed: {0}")]
-    ConnectionFailed(String),
-
-    #[error("device timed out after {0}ms")]
-    Timeout(u32),
-
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
 }

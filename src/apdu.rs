@@ -83,6 +83,17 @@ impl ApduAnswer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Instruction {
+    GetVersion = 0x00,
+    VerifyAddress = 0x01,
+    GetPubkey = 0x02,
+    SignTx = 0x03,
+    SignEddsaRaw = 0x04,
+    Quit = 0xFF,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,15 +178,4 @@ mod tests {
         let ans = ApduAnswer::from_raw(vec![0xAA, 0xBB, 0xCC, 0x90, 0x00]);
         assert_eq!(ans.data(), &[0xAA, 0xBB, 0xCC]);
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Instruction {
-    GetVersion = 0x00,
-    VerifyAddress = 0x01,
-    GetPubkey = 0x02,
-    SignTx = 0x03,
-    SignEddsaRaw = 0x04,
-    Quit = 0xFF,
 }
