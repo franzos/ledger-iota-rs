@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! podman compose up -d
-//! cargo test --features tcp -- --ignored
+//! cargo test --features tcp,iota-sdk-types -- --ignored --test-threads=1
 //! ```
 
 #![cfg(feature = "tcp")]
@@ -173,23 +173,19 @@ fn press_buttons(api_port: u16, sequence: &str) {
     }
 }
 
-/// Ensure blind signing is enabled. Checks the actual device state via the events
-/// API and only toggles if needed, so it's safe to call multiple times.
 fn ensure_blind_signing(api_port: u16) {
-    use std::sync::Once;
-    static INIT: Once = Once::new();
-    INIT.call_once(|| {
-        // Navigate: Home → Right (Settings) → Both (enter settings)
-        press_buttons(api_port, "RB");
-        let text = screen_text(api_port);
-        if text.contains("Enabled") {
-            // Already enabled — go back: Right (Back) → Both (exit) → Left (home)
-            press_buttons(api_port, "RBL");
-        } else {
-            // Toggle on: Both (toggle) → Right (Back) → Both (exit) → Left (home)
-            press_buttons(api_port, "BRBL");
-        }
-    });
+    set_blind_signing(api_port, true);
+}
+
+/// Reads the setting via the events API and only toggles it when needed.
+fn set_blind_signing(api_port: u16, enabled: bool) {
+    // Navigate: Home → Right (Settings) → Both (enter settings)
+    press_buttons(api_port, "RB");
+    if screen_text(api_port).contains("Enabled") != enabled {
+        press_button(api_port, "both");
+    }
+    // Right (Back) → Both (exit) → Left (home)
+    press_buttons(api_port, "RBL");
 }
 
 /// Blind-sign a transaction (no object data).
@@ -572,4 +568,51 @@ fn sign_large_tx() {
     let sig_bytes: &[u8] = sig.as_ref();
     assert_eq!(sig_bytes.len(), 64);
     assert!(sig_bytes.iter().any(|&b| b != 0));
+}
+
+/// A token transfer shows its details when the device gets the coins, even with blind
+/// signing off. The transaction and its objects come from testnet.
+#[cfg(feature = "iota-sdk-types")]
+#[test]
+#[ignore = "requires Speculos"]
+fn sign_token_transfer_without_blind_signing() {
+    let api_port = speculos_api_port();
+    set_blind_signing(api_port, false);
+
+    // MergeCoins(coin1, [coin2]), SplitCoins(coin1, [1234567]), TransferObjects
+    let tx = b64("AAAAAAAEAQB9PhLdB/dlsdaCujWw5HhTGJvRPmpqSKaedF3wwuR3TQ3eXi4AAAAAIKRnAvgZMgnoU6vmf7FATAIhXYoENu9P9VMKuinaT9fuAQCHGUPRsQvJMKiy2c6n9cVCxS7IeNGnyEBiH+HBLr0E8BHeXi4AAAAAIHkXkhgg0Z/lo3zYYQ7xU5SohK9gIlbUPxsZOe2A4OOyAAiH1hIAAAAAAAAgIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIDAwEAAAEBAQACAQAAAQECAAEBAgEAAQMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABA2gH4MTeP+v1ffb9j0vB7yiHThLPrt0RXXyC61DhVy+KHNMPAAAAACBOlP6y/TZIlEUnryK8Gl7iyrfHuMl9UGMOHIAsDMZbQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA6AMAAAAAAABAS0wAAAAAAAA=");
+    let objects: Vec<_> = [
+        "AAMHM+Pz9+zqwZ6TYCAvAZAVxy0w+iKKYhrzeWD2a7EAjQkFdXNkdDAFVVNEVDAADd5eLgAAAAAofT4S3Qf3ZbHWgro1sOR4Uxib0T5qakimnnRd8MLkd01wPHc7AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACDH1/BZOLeDLjbWB4pVhgTETwrJ7DdTQQRXFxFyLiKMXFBLFAAAAAAA",
+        "AAMHM+Pz9+zqwZ6TYCAvAZAVxy0w+iKKYhrzeWD2a7EAjQkFdXNkdDAFVVNEVDAAEd5eLgAAAAAohxlD0bELyTCostnOp/XFQsUuyHjRp8hAYh/hwS69BPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBm6O0a7z8Kryjlue/fPYXTs+T6uzSZ/84CT7iQz+nkGFBLFAAAAAAA",
+        "AAGKHNMPAAAAACgDaAfgxN4/6/V99v2PS8HvKIdOEs+u3RFdfILrUOFXLwDh9QUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIDmjTrVBsgV5zhOgUZL/KpreC7HRjkXMrrV26+f4YOsDsPUOAAAAAAA=",
+    ]
+    .into_iter()
+    .map(|object| iota_sdk_types::Object::from_base64(object).unwrap())
+    .map(|object| ledger_iota::ObjectData::try_from(object).unwrap())
+    .collect();
+
+    let ledger = connect();
+    let path = Bip32Path::iota(0, 0, 1);
+
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let mut screens = String::new();
+        for _ in 0..20 {
+            let text = screen_text(api_port);
+            screens.push_str(&text);
+            if text.contains("Sign") {
+                press_button(api_port, "both");
+                break;
+            }
+            press_button(api_port, "right");
+        }
+        screens
+    });
+    let sig = ledger.sign_tx(&tx, &path, Some(&objects));
+    let screens = handle.join().unwrap();
+    assert!(screens.contains("1234567"), "{screens}");
+    assert!(screens.contains("usdt0::USDT"), "{screens}");
+    let sig = sig.unwrap();
+    let sig_bytes: &[u8] = sig.as_ref();
+    assert_eq!(sig_bytes.len(), 64);
 }

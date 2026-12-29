@@ -47,7 +47,7 @@ pub use api::{DeviceStatus, LedgerIota};
 pub use error::LedgerError;
 #[cfg(feature = "iota-sdk-types")]
 pub use iota_sdk_types::{Address, Ed25519PublicKey, Ed25519Signature};
-pub use objects::{encode_objects, MoveObjectType, ObjectData, Owner, TypeTag};
+pub use objects::{encode_objects, ObjectData, Owner, TypeTag};
 #[cfg(feature = "hid")]
 pub use transport::hid::DeviceType;
 pub use transport::TransportType;

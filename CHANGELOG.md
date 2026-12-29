@@ -1,3 +1,12 @@
+## [0.3.0] - 2026-12-29
+
+### Changed
+- `iota-sdk-types` 1.2, requires Rust 1.90
+- `ObjectData` is opaque; `MoveObject` and `MoveObjectType` are gone
+
+### Fixed
+- Objects are encoded as on chain, so tokens and unstaking show their details on the device
+
 ## [0.2.0] - 2026-06-09
 
 ### Added

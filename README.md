@@ -76,13 +76,13 @@ let signature = ledger.sign_tx(&tx_bytes, &path, Some(&objects))?;
 
 ```toml
 [dependencies]
-ledger-iota = "0.1"
+ledger-iota = "0.3"
 
 # for Speculos testing
-ledger-iota = { version = "0.1", features = ["tcp"] }
+ledger-iota = { version = "0.3", features = ["tcp"] }
 
 # with iota-sdk-types integration
-ledger-iota = { version = "0.1", features = ["iota-sdk-types"] }
+ledger-iota = { version = "0.3", features = ["iota-sdk-types"] }
 ```
 
 ### Converting SDK objects for clear signing
@@ -101,7 +101,7 @@ let objects: Vec<ObjectData> = sdk_objects
 let signature = ledger.sign_tx(&tx_bytes, &path, Some(&objects))?;
 ```
 
-Supported object types: GasCoin, custom coins (`0x2::coin::Coin<T>`), and StakedIota.
+Supported object types: GasCoin, custom coins (`0x2::coin::Coin<T>`), and StakedIota. The app can't display coins whose type takes other types, such as `pool::LP<A, B>`; those need blind signing.
 
 ## Device status and reconnection
 
@@ -166,7 +166,7 @@ Integration tests talk to the IOTA app running in the [Speculos](https://github.
 podman compose up -d
 
 # run integration tests (must be single-threaded)
-cargo test --features tcp -- --ignored --test-threads=1
+cargo test --features tcp,iota-sdk-types -- --ignored --test-threads=1
 
 # stop
 podman compose down

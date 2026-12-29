@@ -7,8 +7,8 @@
              (gnu packages rust))
 
 (packages->manifest
- (list rust-1.88
-       (list rust-1.88 "cargo")
+ (list rust-1.98
+       (list rust-1.98 "cargo")
        gcc-toolchain
        pkg-config
        wayland
